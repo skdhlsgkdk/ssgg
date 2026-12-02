@@ -30,9 +30,11 @@ jobs:
 
           sudo modprobe zram || true
           if [ -e /sys/block/zram0/disksize ]; then
-            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null || true
-            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null
-            sudo mkswap /dev/zram0 > /dev/null && sudo swapon -p 100 /dev/zram0
+            sudo swapoff /dev/zram0 2>/dev/null || true
+            echo 1 | sudo tee /sys/block/zram0/reset > /dev/null 2>&1 || true
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null 2>&1 || true
+            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null 2>&1 || true
+            sudo mkswap /dev/zram0 > /dev/null 2>&1 && sudo swapon -p 100 /dev/zram0 2>/dev/null || true
           fi
 
           sudo apt-get update -qq && sudo apt-get install -y -qq zstd tmux ethtool libjemalloc2 aria2 jq ffmpeg python3-venv > /dev/null
@@ -223,9 +225,11 @@ jobs:
 
           sudo modprobe zram || true
           if [ -e /sys/block/zram0/disksize ]; then
-            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null || true
-            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null
-            sudo mkswap /dev/zram0 > /dev/null && sudo swapon -p 100 /dev/zram0
+            sudo swapoff /dev/zram0 2>/dev/null || true
+            echo 1 | sudo tee /sys/block/zram0/reset > /dev/null 2>&1 || true
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null 2>&1 || true
+            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null 2>&1 || true
+            sudo mkswap /dev/zram0 > /dev/null 2>&1 && sudo swapon -p 100 /dev/zram0 2>/dev/null || true
           fi
 
           sudo apt-get update -qq && sudo apt-get install -y -qq zstd tmux ethtool libjemalloc2 aria2 jq ffmpeg python3-venv > /dev/null
@@ -416,9 +420,11 @@ jobs:
 
           sudo modprobe zram || true
           if [ -e /sys/block/zram0/disksize ]; then
-            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null || true
-            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null
-            sudo mkswap /dev/zram0 > /dev/null && sudo swapon -p 100 /dev/zram0
+            sudo swapoff /dev/zram0 2>/dev/null || true
+            echo 1 | sudo tee /sys/block/zram0/reset > /dev/null 2>&1 || true
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null 2>&1 || true
+            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null 2>&1 || true
+            sudo mkswap /dev/zram0 > /dev/null 2>&1 && sudo swapon -p 100 /dev/zram0 2>/dev/null || true
           fi
 
           sudo apt-get update -qq && sudo apt-get install -y -qq zstd tmux ethtool libjemalloc2 aria2 jq ffmpeg python3-venv > /dev/null
@@ -609,9 +615,11 @@ jobs:
 
           sudo modprobe zram || true
           if [ -e /sys/block/zram0/disksize ]; then
-            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null || true
-            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null
-            sudo mkswap /dev/zram0 > /dev/null && sudo swapon -p 100 /dev/zram0
+            sudo swapoff /dev/zram0 2>/dev/null || true
+            echo 1 | sudo tee /sys/block/zram0/reset > /dev/null 2>&1 || true
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null 2>&1 || true
+            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null 2>&1 || true
+            sudo mkswap /dev/zram0 > /dev/null 2>&1 && sudo swapon -p 100 /dev/zram0 2>/dev/null || true
           fi
 
           sudo apt-get update -qq && sudo apt-get install -y -qq zstd tmux ethtool libjemalloc2 aria2 jq ffmpeg python3-venv > /dev/null
@@ -802,9 +810,11 @@ jobs:
 
           sudo modprobe zram || true
           if [ -e /sys/block/zram0/disksize ]; then
-            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null || true
-            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null
-            sudo mkswap /dev/zram0 > /dev/null && sudo swapon -p 100 /dev/zram0
+            sudo swapoff /dev/zram0 2>/dev/null || true
+            echo 1 | sudo tee /sys/block/zram0/reset > /dev/null 2>&1 || true
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null 2>&1 || true
+            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null 2>&1 || true
+            sudo mkswap /dev/zram0 > /dev/null 2>&1 && sudo swapon -p 100 /dev/zram0 2>/dev/null || true
           fi
 
           sudo apt-get update -qq && sudo apt-get install -y -qq zstd tmux ethtool libjemalloc2 aria2 jq ffmpeg python3-venv > /dev/null
@@ -995,9 +1005,11 @@ jobs:
 
           sudo modprobe zram || true
           if [ -e /sys/block/zram0/disksize ]; then
-            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null || true
-            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null
-            sudo mkswap /dev/zram0 > /dev/null && sudo swapon -p 100 /dev/zram0
+            sudo swapoff /dev/zram0 2>/dev/null || true
+            echo 1 | sudo tee /sys/block/zram0/reset > /dev/null 2>&1 || true
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null 2>&1 || true
+            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null 2>&1 || true
+            sudo mkswap /dev/zram0 > /dev/null 2>&1 && sudo swapon -p 100 /dev/zram0 2>/dev/null || true
           fi
 
           sudo apt-get update -qq && sudo apt-get install -y -qq zstd tmux ethtool libjemalloc2 aria2 jq ffmpeg python3-venv > /dev/null
