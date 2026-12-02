@@ -129,12 +129,25 @@ jobs:
           COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
           COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
         run: |
+          for req_var in TAILSCALE_AUTHKEY GH_PAT SOURCE_REPO REDIS_URL BOT_TOKEN API_ID API_HASH; do
+            if [ -z "${!req_var}" ]; then
+              echo "❌ Error: Secret '$req_var' is empty or not set in Repository Secrets!"
+              exit 1
+            fi
+          done
+
+          CLEAN_REPO=$(echo "$SOURCE_REPO" | tr -d '[:space:]' | sed -E 's|^https?://github\.com/||; s|\.git$||; s|^/+||; s|/+$||')
+
           curl -fsSL https://tailscale.com/install.sh | sh > /dev/null 2>&1
           sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="pub-s1-${{ github.run_id }}" --accept-dns=false --ssh > /dev/null 2>&1
           sleep 4
 
           WS="/home/Neotenet/workspace"
-          sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${SOURCE_REPO}.git" /tmp/ss_clone > /dev/null 2>&1
+          if ! CLONE_ERR=$(sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${CLEAN_REPO}.git" /tmp/ss_clone 2>&1); then
+            echo "❌ Git clone failed for '${CLEAN_REPO}' (branch: distributed):"
+            echo "$CLONE_ERR" | sed "s/${GH_PAT}/***/g"
+            exit 1
+          fi
           sudo cp -a /tmp/ss_clone/. "$WS/"
           sudo rm -rf /tmp/ss_clone
           sudo mkdir -p "$WS/data"
@@ -324,12 +337,25 @@ jobs:
           COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
           COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
         run: |
+          for req_var in TAILSCALE_AUTHKEY GH_PAT SOURCE_REPO REDIS_URL BOT_TOKEN API_ID API_HASH; do
+            if [ -z "${!req_var}" ]; then
+              echo "❌ Error: Secret '$req_var' is empty or not set in Repository Secrets!"
+              exit 1
+            fi
+          done
+
+          CLEAN_REPO=$(echo "$SOURCE_REPO" | tr -d '[:space:]' | sed -E 's|^https?://github\.com/||; s|\.git$||; s|^/+||; s|/+$||')
+
           curl -fsSL https://tailscale.com/install.sh | sh > /dev/null 2>&1
           sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="pub-s2-${{ github.run_id }}" --accept-dns=false --ssh > /dev/null 2>&1
           sleep 4
 
           WS="/home/Neotenet/workspace"
-          sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${SOURCE_REPO}.git" /tmp/ss_clone > /dev/null 2>&1
+          if ! CLONE_ERR=$(sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${CLEAN_REPO}.git" /tmp/ss_clone 2>&1); then
+            echo "❌ Git clone failed for '${CLEAN_REPO}' (branch: distributed):"
+            echo "$CLONE_ERR" | sed "s/${GH_PAT}/***/g"
+            exit 1
+          fi
           sudo cp -a /tmp/ss_clone/. "$WS/"
           sudo rm -rf /tmp/ss_clone
           sudo mkdir -p "$WS/data"
@@ -519,12 +545,25 @@ jobs:
           COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
           COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
         run: |
+          for req_var in TAILSCALE_AUTHKEY GH_PAT SOURCE_REPO REDIS_URL BOT_TOKEN API_ID API_HASH; do
+            if [ -z "${!req_var}" ]; then
+              echo "❌ Error: Secret '$req_var' is empty or not set in Repository Secrets!"
+              exit 1
+            fi
+          done
+
+          CLEAN_REPO=$(echo "$SOURCE_REPO" | tr -d '[:space:]' | sed -E 's|^https?://github\.com/||; s|\.git$||; s|^/+||; s|/+$||')
+
           curl -fsSL https://tailscale.com/install.sh | sh > /dev/null 2>&1
           sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="pub-s3-${{ github.run_id }}" --accept-dns=false --ssh > /dev/null 2>&1
           sleep 4
 
           WS="/home/Neotenet/workspace"
-          sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${SOURCE_REPO}.git" /tmp/ss_clone > /dev/null 2>&1
+          if ! CLONE_ERR=$(sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${CLEAN_REPO}.git" /tmp/ss_clone 2>&1); then
+            echo "❌ Git clone failed for '${CLEAN_REPO}' (branch: distributed):"
+            echo "$CLONE_ERR" | sed "s/${GH_PAT}/***/g"
+            exit 1
+          fi
           sudo cp -a /tmp/ss_clone/. "$WS/"
           sudo rm -rf /tmp/ss_clone
           sudo mkdir -p "$WS/data"
@@ -714,12 +753,25 @@ jobs:
           COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
           COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
         run: |
+          for req_var in TAILSCALE_AUTHKEY GH_PAT SOURCE_REPO REDIS_URL BOT_TOKEN API_ID API_HASH; do
+            if [ -z "${!req_var}" ]; then
+              echo "❌ Error: Secret '$req_var' is empty or not set in Repository Secrets!"
+              exit 1
+            fi
+          done
+
+          CLEAN_REPO=$(echo "$SOURCE_REPO" | tr -d '[:space:]' | sed -E 's|^https?://github\.com/||; s|\.git$||; s|^/+||; s|/+$||')
+
           curl -fsSL https://tailscale.com/install.sh | sh > /dev/null 2>&1
           sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="pub-s4-${{ github.run_id }}" --accept-dns=false --ssh > /dev/null 2>&1
           sleep 4
 
           WS="/home/Neotenet/workspace"
-          sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${SOURCE_REPO}.git" /tmp/ss_clone > /dev/null 2>&1
+          if ! CLONE_ERR=$(sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${CLEAN_REPO}.git" /tmp/ss_clone 2>&1); then
+            echo "❌ Git clone failed for '${CLEAN_REPO}' (branch: distributed):"
+            echo "$CLONE_ERR" | sed "s/${GH_PAT}/***/g"
+            exit 1
+          fi
           sudo cp -a /tmp/ss_clone/. "$WS/"
           sudo rm -rf /tmp/ss_clone
           sudo mkdir -p "$WS/data"
@@ -909,12 +961,25 @@ jobs:
           COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
           COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
         run: |
+          for req_var in TAILSCALE_AUTHKEY GH_PAT SOURCE_REPO REDIS_URL BOT_TOKEN API_ID API_HASH; do
+            if [ -z "${!req_var}" ]; then
+              echo "❌ Error: Secret '$req_var' is empty or not set in Repository Secrets!"
+              exit 1
+            fi
+          done
+
+          CLEAN_REPO=$(echo "$SOURCE_REPO" | tr -d '[:space:]' | sed -E 's|^https?://github\.com/||; s|\.git$||; s|^/+||; s|/+$||')
+
           curl -fsSL https://tailscale.com/install.sh | sh > /dev/null 2>&1
           sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="pub-s5-${{ github.run_id }}" --accept-dns=false --ssh > /dev/null 2>&1
           sleep 4
 
           WS="/home/Neotenet/workspace"
-          sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${SOURCE_REPO}.git" /tmp/ss_clone > /dev/null 2>&1
+          if ! CLONE_ERR=$(sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${CLEAN_REPO}.git" /tmp/ss_clone 2>&1); then
+            echo "❌ Git clone failed for '${CLEAN_REPO}' (branch: distributed):"
+            echo "$CLONE_ERR" | sed "s/${GH_PAT}/***/g"
+            exit 1
+          fi
           sudo cp -a /tmp/ss_clone/. "$WS/"
           sudo rm -rf /tmp/ss_clone
           sudo mkdir -p "$WS/data"
@@ -1104,12 +1169,25 @@ jobs:
           COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
           COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
         run: |
+          for req_var in TAILSCALE_AUTHKEY GH_PAT SOURCE_REPO REDIS_URL BOT_TOKEN API_ID API_HASH; do
+            if [ -z "${!req_var}" ]; then
+              echo "❌ Error: Secret '$req_var' is empty or not set in Repository Secrets!"
+              exit 1
+            fi
+          done
+
+          CLEAN_REPO=$(echo "$SOURCE_REPO" | tr -d '[:space:]' | sed -E 's|^https?://github\.com/||; s|\.git$||; s|^/+||; s|/+$||')
+
           curl -fsSL https://tailscale.com/install.sh | sh > /dev/null 2>&1
           sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="pub-s6-${{ github.run_id }}" --accept-dns=false --ssh > /dev/null 2>&1
           sleep 4
 
           WS="/home/Neotenet/workspace"
-          sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${SOURCE_REPO}.git" /tmp/ss_clone > /dev/null 2>&1
+          if ! CLONE_ERR=$(sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${CLEAN_REPO}.git" /tmp/ss_clone 2>&1); then
+            echo "❌ Git clone failed for '${CLEAN_REPO}' (branch: distributed):"
+            echo "$CLONE_ERR" | sed "s/${GH_PAT}/***/g"
+            exit 1
+          fi
           sudo cp -a /tmp/ss_clone/. "$WS/"
           sudo rm -rf /tmp/ss_clone
           sudo mkdir -p "$WS/data"
