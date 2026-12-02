@@ -1,0 +1,1169 @@
+name: Distributed Worker (35h Full-Optimized)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  session-1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Optimize Hardware, Network & User
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          sudo systemctl stop snapd snapd.socket apport fwupd ModemManager unattended-upgrades 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift /opt/hostedtoolcache/CodeQL || true
+          sudo docker system prune -af --volumes 2>/dev/null || true
+          sudo apt-get clean
+          sudo mkdir -p /mnt/scratch && sudo chmod 1777 /mnt/scratch
+
+          sudo modprobe zram || true
+          if [ -e /sys/block/zram0/disksize ]; then
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null || true
+            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null
+            sudo mkswap /dev/zram0 > /dev/null && sudo swapon -p 100 /dev/zram0
+          fi
+
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd tmux ethtool libjemalloc2 aria2 jq ffmpeg python3-venv > /dev/null
+          JEMALLOC_PATH=$(find /usr/lib -name 'libjemalloc.so.2' 2>/dev/null | head -n 1)
+
+          sudo tee /etc/sysctl.d/99-ultra-perf.conf > /dev/null << 'EOF'
+          net.core.default_qdisc = fq
+          net.ipv4.tcp_congestion_control = bbr
+          net.core.rmem_max = 67108864
+          net.core.wmem_max = 67108864
+          net.core.rmem_default = 1048576
+          net.core.wmem_default = 1048576
+          net.ipv4.tcp_rmem = 4096 131072 67108864
+          net.ipv4.tcp_wmem = 4096 131072 67108864
+          net.core.somaxconn = 65535
+          net.core.netdev_max_backlog = 65536
+          net.ipv4.tcp_max_syn_backlog = 32768
+          net.ipv4.ip_local_port_range = 1024 65535
+          net.ipv4.tcp_tw_reuse = 1
+          net.ipv4.tcp_fin_timeout = 10
+          net.ipv4.tcp_fastopen = 3
+          net.ipv4.tcp_mtu_probing = 1
+          net.ipv4.tcp_slow_start_after_idle = 0
+          vm.swappiness = 100
+          vm.page-cluster = 0
+          vm.vfs_cache_pressure = 50
+          fs.file-max = 2097152
+          fs.nr_open = 2097152
+          EOF
+          sudo sysctl --system > /dev/null
+
+          IFACE=$(ip route show default | awk '/default/ {print $5; exit}')
+          if [ -n "$IFACE" ]; then
+            sudo ethtool -G "$IFACE" rx 4096 tx 4096 2>/dev/null || true
+            sudo ethtool -K "$IFACE" gro on gso on tso on 2>/dev/null || true
+            sudo tc qdisc replace dev "$IFACE" root fq 2>/dev/null || true
+          fi
+
+          printf "* soft nofile 1048576\n* hard nofile 1048576\nroot soft nofile 1048576\nroot hard nofile 1048576\n" | sudo tee /etc/security/limits.d/99-nofile.conf > /dev/null
+          sudo mkdir -p /etc/systemd/resolved.conf.d
+          printf "[Resolve]\nDNS=1.1.1.1 8.8.8.8\nFallbackDNS=1.0.0.1 8.8.4.4\nCache=yes\n" | sudo tee /etc/systemd/resolved.conf.d/dns.conf > /dev/null
+          sudo systemctl restart systemd-resolved || true
+
+          sudo useradd -m -s /bin/bash Neotenet || true
+          sudo usermod -aG sudo Neotenet
+          echo "Neotenet ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/neotenet > /dev/null && sudo chmod 0440 /etc/sudoers.d/neotenet
+
+          sudo mkdir -p /home/Neotenet/workspace/ramdisk
+          sudo mount -t tmpfs -o size=6G,mode=1777 tmpfs /home/Neotenet/workspace/ramdisk
+          ln -sfn /mnt/scratch /home/Neotenet/workspace/scratch
+
+          sudo tee -a /home/Neotenet/.bashrc > /dev/null << EOF
+          [ -n "$JEMALLOC_PATH" ] && export LD_PRELOAD="$JEMALLOC_PATH"
+          export PYTHONUNBUFFERED=1
+          export PYTHONDONTWRITEBYTECODE=1
+          export PYTHONOPTIMIZE=1
+          export UV_THREADPOOL_SIZE=16
+          export BRANCH=distributed
+          export GIT_BRANCH=distributed
+          export GIT_TERMINAL_PROMPT=0
+          cd /home/Neotenet/workspace
+          EOF
+
+          sudo chown -R Neotenet:Neotenet /home/Neotenet/workspace /home/Neotenet/.bashrc /mnt/scratch
+          echo "PasswordAuthentication no" | sudo tee /etc/ssh/sshd_config.d/99-password-auth.conf > /dev/null
+          sudo systemctl restart ssh || sudo service ssh restart || true
+
+          sudo tee /usr/local/bin/run-bot > /dev/null << 'EOF'
+          #!/bin/bash
+          exec sudo nice -n -10 ionice -c 1 -n 0 sudo -u Neotenet -E "$@"
+          EOF
+          sudo chmod +x /usr/local/bin/run-bot
+
+          sudo tee /usr/local/bin/stop-all > /dev/null << EOF
+          #!/bin/bash
+          curl -s -X POST -H 'Authorization: token $GH_TOKEN' -H 'Accept: application/vnd.github.v3+json' 'https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/cancel' > /dev/null
+          sleep 3 && sudo pkill -9 -f sleep || true
+          EOF
+          sudo chmod +x /usr/local/bin/stop-all
+
+      - name: Connect Tailscale & Run Worker (5h 52m)
+        env:
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          SOURCE_REPO: ${{ secrets.SOURCE_REPO }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          CACHE_CHANNEL_ID: ${{ secrets.CACHE_CHANNEL_ID }}
+          COOKIE_YOUTUBE_B64: ${{ secrets.COOKIE_YOUTUBE_B64 }}
+          COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
+          COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh > /dev/null 2>&1
+          sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="pub-s1-${{ github.run_id }}" --accept-dns=false --ssh > /dev/null 2>&1
+          sleep 4
+
+          WS="/home/Neotenet/workspace"
+          sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${SOURCE_REPO}.git" /tmp/ss_clone > /dev/null 2>&1
+          sudo cp -a /tmp/ss_clone/. "$WS/"
+          sudo rm -rf /tmp/ss_clone
+          sudo mkdir -p "$WS/data"
+
+          sudo python3 - << 'PYEOF'
+          import os, base64
+
+          ws = "/home/Neotenet/workspace"
+          env_vars = {
+              "REDIS_URL": os.environ.get("REDIS_URL", ""),
+              "BOT_TOKEN": os.environ.get("BOT_TOKEN", ""),
+              "API_ID": os.environ.get("API_ID", ""),
+              "API_HASH": os.environ.get("API_HASH", ""),
+              "CACHE_CHANNEL_ID": os.environ.get("CACHE_CHANNEL_ID", ""),
+              "OFFLOAD_FEATURES": "direct,music",
+              "LOGIN_JITTER_MAX_SECONDS": "15",
+              "BRANCH": "distributed",
+              "GIT_BRANCH": "distributed",
+          }
+
+          for fname in ["data/worker.env", "data/config.env", ".env"]:
+              fpath = os.path.join(ws, fname)
+              existing = []
+              if os.path.exists(fpath):
+                  with open(fpath, "r") as f:
+                      existing = [l for l in f.read().splitlines() if not any(l.startswith(k + "=") for k in env_vars)]
+              for k, v in env_vars.items():
+                  if v:
+                      existing.append(f"{k}={v}")
+              with open(fpath, "w") as f:
+                  f.write("\n".join(existing) + "\n")
+              os.chmod(fpath, 0o600)
+
+          cookies = {
+              "cookie-youtube.txt": os.environ.get("COOKIE_YOUTUBE_B64", ""),
+              "cookie-instagram.txt": os.environ.get("COOKIE_INSTAGRAM_B64", ""),
+              "cookie-tiktok.txt": os.environ.get("COOKIE_TIKTOK_B64", ""),
+          }
+          for cname, b64val in cookies.items():
+              if b64val.strip():
+                  cpath = os.path.join(ws, cname)
+                  with open(cpath, "wb") as f:
+                      f.write(base64.b64decode(b64val.strip()))
+                  os.chmod(cpath, 0o600)
+          PYEOF
+
+          sudo -u Neotenet python3 -m venv "$WS/.venv"
+          sudo -u Neotenet "$WS/.venv/bin/pip" install --prefer-binary -q --upgrade pip > /dev/null 2>&1
+          sudo -u Neotenet "$WS/.venv/bin/pip" install --prefer-binary -q -r "$WS/requirements.txt" redis cryptg > /dev/null 2>&1
+
+          sudo chown -R Neotenet:Neotenet "$WS"
+          sudo sed -i 's/\r$//' "$WS/run.sh" && sudo chmod +x "$WS/run.sh"
+          sudo -u Neotenet tmux new-session -d -s bot "bash -c 'source /home/Neotenet/.bashrc; cd /home/Neotenet/workspace; while true; do BRANCH=distributed GIT_BRANCH=distributed GIT_TERMINAL_PROMPT=0 /usr/local/bin/run-bot ./run.sh worker >> /home/Neotenet/workspace/run.log 2>&1; sleep 2; done'"
+
+          echo "Session 1 active."
+          TOTAL_SECONDS=21120
+          while [ $TOTAL_SECONDS -gt 0 ]; do
+            [ -f /tmp/skip_timer ] && sudo rm -f /tmp/skip_timer && break
+            echo "Session 1 remaining: $((TOTAL_SECONDS / 3600))h $(((TOTAL_SECONDS % 3600) / 60))m"
+            sleep 60
+            TOTAL_SECONDS=$((TOTAL_SECONDS - 60))
+          done
+
+      - name: Cleanup & Logout Tailscale
+        if: always()
+        run: |
+          sudo -u Neotenet tmux kill-session -t bot 2>/dev/null || true
+          sudo rm -rf /home/Neotenet/workspace /mnt/scratch/* 2>/dev/null || true
+          sudo tailscale logout > /dev/null 2>&1 || true
+
+  session-2:
+    needs: session-1
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Optimize Hardware, Network & User
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          sudo systemctl stop snapd snapd.socket apport fwupd ModemManager unattended-upgrades 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift /opt/hostedtoolcache/CodeQL || true
+          sudo docker system prune -af --volumes 2>/dev/null || true
+          sudo apt-get clean
+          sudo mkdir -p /mnt/scratch && sudo chmod 1777 /mnt/scratch
+
+          sudo modprobe zram || true
+          if [ -e /sys/block/zram0/disksize ]; then
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null || true
+            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null
+            sudo mkswap /dev/zram0 > /dev/null && sudo swapon -p 100 /dev/zram0
+          fi
+
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd tmux ethtool libjemalloc2 aria2 jq ffmpeg python3-venv > /dev/null
+          JEMALLOC_PATH=$(find /usr/lib -name 'libjemalloc.so.2' 2>/dev/null | head -n 1)
+
+          sudo tee /etc/sysctl.d/99-ultra-perf.conf > /dev/null << 'EOF'
+          net.core.default_qdisc = fq
+          net.ipv4.tcp_congestion_control = bbr
+          net.core.rmem_max = 67108864
+          net.core.wmem_max = 67108864
+          net.core.rmem_default = 1048576
+          net.core.wmem_default = 1048576
+          net.ipv4.tcp_rmem = 4096 131072 67108864
+          net.ipv4.tcp_wmem = 4096 131072 67108864
+          net.core.somaxconn = 65535
+          net.core.netdev_max_backlog = 65536
+          net.ipv4.tcp_max_syn_backlog = 32768
+          net.ipv4.ip_local_port_range = 1024 65535
+          net.ipv4.tcp_tw_reuse = 1
+          net.ipv4.tcp_fin_timeout = 10
+          net.ipv4.tcp_fastopen = 3
+          net.ipv4.tcp_mtu_probing = 1
+          net.ipv4.tcp_slow_start_after_idle = 0
+          vm.swappiness = 100
+          vm.page-cluster = 0
+          vm.vfs_cache_pressure = 50
+          fs.file-max = 2097152
+          fs.nr_open = 2097152
+          EOF
+          sudo sysctl --system > /dev/null
+
+          IFACE=$(ip route show default | awk '/default/ {print $5; exit}')
+          if [ -n "$IFACE" ]; then
+            sudo ethtool -G "$IFACE" rx 4096 tx 4096 2>/dev/null || true
+            sudo ethtool -K "$IFACE" gro on gso on tso on 2>/dev/null || true
+            sudo tc qdisc replace dev "$IFACE" root fq 2>/dev/null || true
+          fi
+
+          printf "* soft nofile 1048576\n* hard nofile 1048576\nroot soft nofile 1048576\nroot hard nofile 1048576\n" | sudo tee /etc/security/limits.d/99-nofile.conf > /dev/null
+          sudo mkdir -p /etc/systemd/resolved.conf.d
+          printf "[Resolve]\nDNS=1.1.1.1 8.8.8.8\nFallbackDNS=1.0.0.1 8.8.4.4\nCache=yes\n" | sudo tee /etc/systemd/resolved.conf.d/dns.conf > /dev/null
+          sudo systemctl restart systemd-resolved || true
+
+          sudo useradd -m -s /bin/bash Neotenet || true
+          sudo usermod -aG sudo Neotenet
+          echo "Neotenet ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/neotenet > /dev/null && sudo chmod 0440 /etc/sudoers.d/neotenet
+
+          sudo mkdir -p /home/Neotenet/workspace/ramdisk
+          sudo mount -t tmpfs -o size=6G,mode=1777 tmpfs /home/Neotenet/workspace/ramdisk
+          ln -sfn /mnt/scratch /home/Neotenet/workspace/scratch
+
+          sudo tee -a /home/Neotenet/.bashrc > /dev/null << EOF
+          [ -n "$JEMALLOC_PATH" ] && export LD_PRELOAD="$JEMALLOC_PATH"
+          export PYTHONUNBUFFERED=1
+          export PYTHONDONTWRITEBYTECODE=1
+          export PYTHONOPTIMIZE=1
+          export UV_THREADPOOL_SIZE=16
+          export BRANCH=distributed
+          export GIT_BRANCH=distributed
+          export GIT_TERMINAL_PROMPT=0
+          cd /home/Neotenet/workspace
+          EOF
+
+          sudo chown -R Neotenet:Neotenet /home/Neotenet/workspace /home/Neotenet/.bashrc /mnt/scratch
+          echo "PasswordAuthentication no" | sudo tee /etc/ssh/sshd_config.d/99-password-auth.conf > /dev/null
+          sudo systemctl restart ssh || sudo service ssh restart || true
+
+          sudo tee /usr/local/bin/run-bot > /dev/null << 'EOF'
+          #!/bin/bash
+          exec sudo nice -n -10 ionice -c 1 -n 0 sudo -u Neotenet -E "$@"
+          EOF
+          sudo chmod +x /usr/local/bin/run-bot
+
+          sudo tee /usr/local/bin/stop-all > /dev/null << EOF
+          #!/bin/bash
+          curl -s -X POST -H 'Authorization: token $GH_TOKEN' -H 'Accept: application/vnd.github.v3+json' 'https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/cancel' > /dev/null
+          sleep 3 && sudo pkill -9 -f sleep || true
+          EOF
+          sudo chmod +x /usr/local/bin/stop-all
+
+      - name: Connect Tailscale & Run Worker (5h 52m)
+        env:
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          SOURCE_REPO: ${{ secrets.SOURCE_REPO }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          CACHE_CHANNEL_ID: ${{ secrets.CACHE_CHANNEL_ID }}
+          COOKIE_YOUTUBE_B64: ${{ secrets.COOKIE_YOUTUBE_B64 }}
+          COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
+          COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh > /dev/null 2>&1
+          sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="pub-s2-${{ github.run_id }}" --accept-dns=false --ssh > /dev/null 2>&1
+          sleep 4
+
+          WS="/home/Neotenet/workspace"
+          sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${SOURCE_REPO}.git" /tmp/ss_clone > /dev/null 2>&1
+          sudo cp -a /tmp/ss_clone/. "$WS/"
+          sudo rm -rf /tmp/ss_clone
+          sudo mkdir -p "$WS/data"
+
+          sudo python3 - << 'PYEOF'
+          import os, base64
+
+          ws = "/home/Neotenet/workspace"
+          env_vars = {
+              "REDIS_URL": os.environ.get("REDIS_URL", ""),
+              "BOT_TOKEN": os.environ.get("BOT_TOKEN", ""),
+              "API_ID": os.environ.get("API_ID", ""),
+              "API_HASH": os.environ.get("API_HASH", ""),
+              "CACHE_CHANNEL_ID": os.environ.get("CACHE_CHANNEL_ID", ""),
+              "OFFLOAD_FEATURES": "direct,music",
+              "LOGIN_JITTER_MAX_SECONDS": "15",
+              "BRANCH": "distributed",
+              "GIT_BRANCH": "distributed",
+          }
+
+          for fname in ["data/worker.env", "data/config.env", ".env"]:
+              fpath = os.path.join(ws, fname)
+              existing = []
+              if os.path.exists(fpath):
+                  with open(fpath, "r") as f:
+                      existing = [l for l in f.read().splitlines() if not any(l.startswith(k + "=") for k in env_vars)]
+              for k, v in env_vars.items():
+                  if v:
+                      existing.append(f"{k}={v}")
+              with open(fpath, "w") as f:
+                  f.write("\n".join(existing) + "\n")
+              os.chmod(fpath, 0o600)
+
+          cookies = {
+              "cookie-youtube.txt": os.environ.get("COOKIE_YOUTUBE_B64", ""),
+              "cookie-instagram.txt": os.environ.get("COOKIE_INSTAGRAM_B64", ""),
+              "cookie-tiktok.txt": os.environ.get("COOKIE_TIKTOK_B64", ""),
+          }
+          for cname, b64val in cookies.items():
+              if b64val.strip():
+                  cpath = os.path.join(ws, cname)
+                  with open(cpath, "wb") as f:
+                      f.write(base64.b64decode(b64val.strip()))
+                  os.chmod(cpath, 0o600)
+          PYEOF
+
+          sudo -u Neotenet python3 -m venv "$WS/.venv"
+          sudo -u Neotenet "$WS/.venv/bin/pip" install --prefer-binary -q --upgrade pip > /dev/null 2>&1
+          sudo -u Neotenet "$WS/.venv/bin/pip" install --prefer-binary -q -r "$WS/requirements.txt" redis cryptg > /dev/null 2>&1
+
+          sudo chown -R Neotenet:Neotenet "$WS"
+          sudo sed -i 's/\r$//' "$WS/run.sh" && sudo chmod +x "$WS/run.sh"
+          sudo -u Neotenet tmux new-session -d -s bot "bash -c 'source /home/Neotenet/.bashrc; cd /home/Neotenet/workspace; while true; do BRANCH=distributed GIT_BRANCH=distributed GIT_TERMINAL_PROMPT=0 /usr/local/bin/run-bot ./run.sh worker >> /home/Neotenet/workspace/run.log 2>&1; sleep 2; done'"
+
+          echo "Session 2 active."
+          TOTAL_SECONDS=21120
+          while [ $TOTAL_SECONDS -gt 0 ]; do
+            [ -f /tmp/skip_timer ] && sudo rm -f /tmp/skip_timer && break
+            echo "Session 2 remaining: $((TOTAL_SECONDS / 3600))h $(((TOTAL_SECONDS % 3600) / 60))m"
+            sleep 60
+            TOTAL_SECONDS=$((TOTAL_SECONDS - 60))
+          done
+
+      - name: Cleanup & Logout Tailscale
+        if: always()
+        run: |
+          sudo -u Neotenet tmux kill-session -t bot 2>/dev/null || true
+          sudo rm -rf /home/Neotenet/workspace /mnt/scratch/* 2>/dev/null || true
+          sudo tailscale logout > /dev/null 2>&1 || true
+
+  session-3:
+    needs: session-2
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Optimize Hardware, Network & User
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          sudo systemctl stop snapd snapd.socket apport fwupd ModemManager unattended-upgrades 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift /opt/hostedtoolcache/CodeQL || true
+          sudo docker system prune -af --volumes 2>/dev/null || true
+          sudo apt-get clean
+          sudo mkdir -p /mnt/scratch && sudo chmod 1777 /mnt/scratch
+
+          sudo modprobe zram || true
+          if [ -e /sys/block/zram0/disksize ]; then
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null || true
+            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null
+            sudo mkswap /dev/zram0 > /dev/null && sudo swapon -p 100 /dev/zram0
+          fi
+
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd tmux ethtool libjemalloc2 aria2 jq ffmpeg python3-venv > /dev/null
+          JEMALLOC_PATH=$(find /usr/lib -name 'libjemalloc.so.2' 2>/dev/null | head -n 1)
+
+          sudo tee /etc/sysctl.d/99-ultra-perf.conf > /dev/null << 'EOF'
+          net.core.default_qdisc = fq
+          net.ipv4.tcp_congestion_control = bbr
+          net.core.rmem_max = 67108864
+          net.core.wmem_max = 67108864
+          net.core.rmem_default = 1048576
+          net.core.wmem_default = 1048576
+          net.ipv4.tcp_rmem = 4096 131072 67108864
+          net.ipv4.tcp_wmem = 4096 131072 67108864
+          net.core.somaxconn = 65535
+          net.core.netdev_max_backlog = 65536
+          net.ipv4.tcp_max_syn_backlog = 32768
+          net.ipv4.ip_local_port_range = 1024 65535
+          net.ipv4.tcp_tw_reuse = 1
+          net.ipv4.tcp_fin_timeout = 10
+          net.ipv4.tcp_fastopen = 3
+          net.ipv4.tcp_mtu_probing = 1
+          net.ipv4.tcp_slow_start_after_idle = 0
+          vm.swappiness = 100
+          vm.page-cluster = 0
+          vm.vfs_cache_pressure = 50
+          fs.file-max = 2097152
+          fs.nr_open = 2097152
+          EOF
+          sudo sysctl --system > /dev/null
+
+          IFACE=$(ip route show default | awk '/default/ {print $5; exit}')
+          if [ -n "$IFACE" ]; then
+            sudo ethtool -G "$IFACE" rx 4096 tx 4096 2>/dev/null || true
+            sudo ethtool -K "$IFACE" gro on gso on tso on 2>/dev/null || true
+            sudo tc qdisc replace dev "$IFACE" root fq 2>/dev/null || true
+          fi
+
+          printf "* soft nofile 1048576\n* hard nofile 1048576\nroot soft nofile 1048576\nroot hard nofile 1048576\n" | sudo tee /etc/security/limits.d/99-nofile.conf > /dev/null
+          sudo mkdir -p /etc/systemd/resolved.conf.d
+          printf "[Resolve]\nDNS=1.1.1.1 8.8.8.8\nFallbackDNS=1.0.0.1 8.8.4.4\nCache=yes\n" | sudo tee /etc/systemd/resolved.conf.d/dns.conf > /dev/null
+          sudo systemctl restart systemd-resolved || true
+
+          sudo useradd -m -s /bin/bash Neotenet || true
+          sudo usermod -aG sudo Neotenet
+          echo "Neotenet ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/neotenet > /dev/null && sudo chmod 0440 /etc/sudoers.d/neotenet
+
+          sudo mkdir -p /home/Neotenet/workspace/ramdisk
+          sudo mount -t tmpfs -o size=6G,mode=1777 tmpfs /home/Neotenet/workspace/ramdisk
+          ln -sfn /mnt/scratch /home/Neotenet/workspace/scratch
+
+          sudo tee -a /home/Neotenet/.bashrc > /dev/null << EOF
+          [ -n "$JEMALLOC_PATH" ] && export LD_PRELOAD="$JEMALLOC_PATH"
+          export PYTHONUNBUFFERED=1
+          export PYTHONDONTWRITEBYTECODE=1
+          export PYTHONOPTIMIZE=1
+          export UV_THREADPOOL_SIZE=16
+          export BRANCH=distributed
+          export GIT_BRANCH=distributed
+          export GIT_TERMINAL_PROMPT=0
+          cd /home/Neotenet/workspace
+          EOF
+
+          sudo chown -R Neotenet:Neotenet /home/Neotenet/workspace /home/Neotenet/.bashrc /mnt/scratch
+          echo "PasswordAuthentication no" | sudo tee /etc/ssh/sshd_config.d/99-password-auth.conf > /dev/null
+          sudo systemctl restart ssh || sudo service ssh restart || true
+
+          sudo tee /usr/local/bin/run-bot > /dev/null << 'EOF'
+          #!/bin/bash
+          exec sudo nice -n -10 ionice -c 1 -n 0 sudo -u Neotenet -E "$@"
+          EOF
+          sudo chmod +x /usr/local/bin/run-bot
+
+          sudo tee /usr/local/bin/stop-all > /dev/null << EOF
+          #!/bin/bash
+          curl -s -X POST -H 'Authorization: token $GH_TOKEN' -H 'Accept: application/vnd.github.v3+json' 'https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/cancel' > /dev/null
+          sleep 3 && sudo pkill -9 -f sleep || true
+          EOF
+          sudo chmod +x /usr/local/bin/stop-all
+
+      - name: Connect Tailscale & Run Worker (5h 52m)
+        env:
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          SOURCE_REPO: ${{ secrets.SOURCE_REPO }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          CACHE_CHANNEL_ID: ${{ secrets.CACHE_CHANNEL_ID }}
+          COOKIE_YOUTUBE_B64: ${{ secrets.COOKIE_YOUTUBE_B64 }}
+          COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
+          COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh > /dev/null 2>&1
+          sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="pub-s3-${{ github.run_id }}" --accept-dns=false --ssh > /dev/null 2>&1
+          sleep 4
+
+          WS="/home/Neotenet/workspace"
+          sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${SOURCE_REPO}.git" /tmp/ss_clone > /dev/null 2>&1
+          sudo cp -a /tmp/ss_clone/. "$WS/"
+          sudo rm -rf /tmp/ss_clone
+          sudo mkdir -p "$WS/data"
+
+          sudo python3 - << 'PYEOF'
+          import os, base64
+
+          ws = "/home/Neotenet/workspace"
+          env_vars = {
+              "REDIS_URL": os.environ.get("REDIS_URL", ""),
+              "BOT_TOKEN": os.environ.get("BOT_TOKEN", ""),
+              "API_ID": os.environ.get("API_ID", ""),
+              "API_HASH": os.environ.get("API_HASH", ""),
+              "CACHE_CHANNEL_ID": os.environ.get("CACHE_CHANNEL_ID", ""),
+              "OFFLOAD_FEATURES": "direct,music",
+              "LOGIN_JITTER_MAX_SECONDS": "15",
+              "BRANCH": "distributed",
+              "GIT_BRANCH": "distributed",
+          }
+
+          for fname in ["data/worker.env", "data/config.env", ".env"]:
+              fpath = os.path.join(ws, fname)
+              existing = []
+              if os.path.exists(fpath):
+                  with open(fpath, "r") as f:
+                      existing = [l for l in f.read().splitlines() if not any(l.startswith(k + "=") for k in env_vars)]
+              for k, v in env_vars.items():
+                  if v:
+                      existing.append(f"{k}={v}")
+              with open(fpath, "w") as f:
+                  f.write("\n".join(existing) + "\n")
+              os.chmod(fpath, 0o600)
+
+          cookies = {
+              "cookie-youtube.txt": os.environ.get("COOKIE_YOUTUBE_B64", ""),
+              "cookie-instagram.txt": os.environ.get("COOKIE_INSTAGRAM_B64", ""),
+              "cookie-tiktok.txt": os.environ.get("COOKIE_TIKTOK_B64", ""),
+          }
+          for cname, b64val in cookies.items():
+              if b64val.strip():
+                  cpath = os.path.join(ws, cname)
+                  with open(cpath, "wb") as f:
+                      f.write(base64.b64decode(b64val.strip()))
+                  os.chmod(cpath, 0o600)
+          PYEOF
+
+          sudo -u Neotenet python3 -m venv "$WS/.venv"
+          sudo -u Neotenet "$WS/.venv/bin/pip" install --prefer-binary -q --upgrade pip > /dev/null 2>&1
+          sudo -u Neotenet "$WS/.venv/bin/pip" install --prefer-binary -q -r "$WS/requirements.txt" redis cryptg > /dev/null 2>&1
+
+          sudo chown -R Neotenet:Neotenet "$WS"
+          sudo sed -i 's/\r$//' "$WS/run.sh" && sudo chmod +x "$WS/run.sh"
+          sudo -u Neotenet tmux new-session -d -s bot "bash -c 'source /home/Neotenet/.bashrc; cd /home/Neotenet/workspace; while true; do BRANCH=distributed GIT_BRANCH=distributed GIT_TERMINAL_PROMPT=0 /usr/local/bin/run-bot ./run.sh worker >> /home/Neotenet/workspace/run.log 2>&1; sleep 2; done'"
+
+          echo "Session 3 active."
+          TOTAL_SECONDS=21120
+          while [ $TOTAL_SECONDS -gt 0 ]; do
+            [ -f /tmp/skip_timer ] && sudo rm -f /tmp/skip_timer && break
+            echo "Session 3 remaining: $((TOTAL_SECONDS / 3600))h $(((TOTAL_SECONDS % 3600) / 60))m"
+            sleep 60
+            TOTAL_SECONDS=$((TOTAL_SECONDS - 60))
+          done
+
+      - name: Cleanup & Logout Tailscale
+        if: always()
+        run: |
+          sudo -u Neotenet tmux kill-session -t bot 2>/dev/null || true
+          sudo rm -rf /home/Neotenet/workspace /mnt/scratch/* 2>/dev/null || true
+          sudo tailscale logout > /dev/null 2>&1 || true
+
+  session-4:
+    needs: session-3
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Optimize Hardware, Network & User
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          sudo systemctl stop snapd snapd.socket apport fwupd ModemManager unattended-upgrades 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift /opt/hostedtoolcache/CodeQL || true
+          sudo docker system prune -af --volumes 2>/dev/null || true
+          sudo apt-get clean
+          sudo mkdir -p /mnt/scratch && sudo chmod 1777 /mnt/scratch
+
+          sudo modprobe zram || true
+          if [ -e /sys/block/zram0/disksize ]; then
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null || true
+            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null
+            sudo mkswap /dev/zram0 > /dev/null && sudo swapon -p 100 /dev/zram0
+          fi
+
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd tmux ethtool libjemalloc2 aria2 jq ffmpeg python3-venv > /dev/null
+          JEMALLOC_PATH=$(find /usr/lib -name 'libjemalloc.so.2' 2>/dev/null | head -n 1)
+
+          sudo tee /etc/sysctl.d/99-ultra-perf.conf > /dev/null << 'EOF'
+          net.core.default_qdisc = fq
+          net.ipv4.tcp_congestion_control = bbr
+          net.core.rmem_max = 67108864
+          net.core.wmem_max = 67108864
+          net.core.rmem_default = 1048576
+          net.core.wmem_default = 1048576
+          net.ipv4.tcp_rmem = 4096 131072 67108864
+          net.ipv4.tcp_wmem = 4096 131072 67108864
+          net.core.somaxconn = 65535
+          net.core.netdev_max_backlog = 65536
+          net.ipv4.tcp_max_syn_backlog = 32768
+          net.ipv4.ip_local_port_range = 1024 65535
+          net.ipv4.tcp_tw_reuse = 1
+          net.ipv4.tcp_fin_timeout = 10
+          net.ipv4.tcp_fastopen = 3
+          net.ipv4.tcp_mtu_probing = 1
+          net.ipv4.tcp_slow_start_after_idle = 0
+          vm.swappiness = 100
+          vm.page-cluster = 0
+          vm.vfs_cache_pressure = 50
+          fs.file-max = 2097152
+          fs.nr_open = 2097152
+          EOF
+          sudo sysctl --system > /dev/null
+
+          IFACE=$(ip route show default | awk '/default/ {print $5; exit}')
+          if [ -n "$IFACE" ]; then
+            sudo ethtool -G "$IFACE" rx 4096 tx 4096 2>/dev/null || true
+            sudo ethtool -K "$IFACE" gro on gso on tso on 2>/dev/null || true
+            sudo tc qdisc replace dev "$IFACE" root fq 2>/dev/null || true
+          fi
+
+          printf "* soft nofile 1048576\n* hard nofile 1048576\nroot soft nofile 1048576\nroot hard nofile 1048576\n" | sudo tee /etc/security/limits.d/99-nofile.conf > /dev/null
+          sudo mkdir -p /etc/systemd/resolved.conf.d
+          printf "[Resolve]\nDNS=1.1.1.1 8.8.8.8\nFallbackDNS=1.0.0.1 8.8.4.4\nCache=yes\n" | sudo tee /etc/systemd/resolved.conf.d/dns.conf > /dev/null
+          sudo systemctl restart systemd-resolved || true
+
+          sudo useradd -m -s /bin/bash Neotenet || true
+          sudo usermod -aG sudo Neotenet
+          echo "Neotenet ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/neotenet > /dev/null && sudo chmod 0440 /etc/sudoers.d/neotenet
+
+          sudo mkdir -p /home/Neotenet/workspace/ramdisk
+          sudo mount -t tmpfs -o size=6G,mode=1777 tmpfs /home/Neotenet/workspace/ramdisk
+          ln -sfn /mnt/scratch /home/Neotenet/workspace/scratch
+
+          sudo tee -a /home/Neotenet/.bashrc > /dev/null << EOF
+          [ -n "$JEMALLOC_PATH" ] && export LD_PRELOAD="$JEMALLOC_PATH"
+          export PYTHONUNBUFFERED=1
+          export PYTHONDONTWRITEBYTECODE=1
+          export PYTHONOPTIMIZE=1
+          export UV_THREADPOOL_SIZE=16
+          export BRANCH=distributed
+          export GIT_BRANCH=distributed
+          export GIT_TERMINAL_PROMPT=0
+          cd /home/Neotenet/workspace
+          EOF
+
+          sudo chown -R Neotenet:Neotenet /home/Neotenet/workspace /home/Neotenet/.bashrc /mnt/scratch
+          echo "PasswordAuthentication no" | sudo tee /etc/ssh/sshd_config.d/99-password-auth.conf > /dev/null
+          sudo systemctl restart ssh || sudo service ssh restart || true
+
+          sudo tee /usr/local/bin/run-bot > /dev/null << 'EOF'
+          #!/bin/bash
+          exec sudo nice -n -10 ionice -c 1 -n 0 sudo -u Neotenet -E "$@"
+          EOF
+          sudo chmod +x /usr/local/bin/run-bot
+
+          sudo tee /usr/local/bin/stop-all > /dev/null << EOF
+          #!/bin/bash
+          curl -s -X POST -H 'Authorization: token $GH_TOKEN' -H 'Accept: application/vnd.github.v3+json' 'https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/cancel' > /dev/null
+          sleep 3 && sudo pkill -9 -f sleep || true
+          EOF
+          sudo chmod +x /usr/local/bin/stop-all
+
+      - name: Connect Tailscale & Run Worker (5h 52m)
+        env:
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          SOURCE_REPO: ${{ secrets.SOURCE_REPO }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          CACHE_CHANNEL_ID: ${{ secrets.CACHE_CHANNEL_ID }}
+          COOKIE_YOUTUBE_B64: ${{ secrets.COOKIE_YOUTUBE_B64 }}
+          COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
+          COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh > /dev/null 2>&1
+          sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="pub-s4-${{ github.run_id }}" --accept-dns=false --ssh > /dev/null 2>&1
+          sleep 4
+
+          WS="/home/Neotenet/workspace"
+          sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${SOURCE_REPO}.git" /tmp/ss_clone > /dev/null 2>&1
+          sudo cp -a /tmp/ss_clone/. "$WS/"
+          sudo rm -rf /tmp/ss_clone
+          sudo mkdir -p "$WS/data"
+
+          sudo python3 - << 'PYEOF'
+          import os, base64
+
+          ws = "/home/Neotenet/workspace"
+          env_vars = {
+              "REDIS_URL": os.environ.get("REDIS_URL", ""),
+              "BOT_TOKEN": os.environ.get("BOT_TOKEN", ""),
+              "API_ID": os.environ.get("API_ID", ""),
+              "API_HASH": os.environ.get("API_HASH", ""),
+              "CACHE_CHANNEL_ID": os.environ.get("CACHE_CHANNEL_ID", ""),
+              "OFFLOAD_FEATURES": "direct,music",
+              "LOGIN_JITTER_MAX_SECONDS": "15",
+              "BRANCH": "distributed",
+              "GIT_BRANCH": "distributed",
+          }
+
+          for fname in ["data/worker.env", "data/config.env", ".env"]:
+              fpath = os.path.join(ws, fname)
+              existing = []
+              if os.path.exists(fpath):
+                  with open(fpath, "r") as f:
+                      existing = [l for l in f.read().splitlines() if not any(l.startswith(k + "=") for k in env_vars)]
+              for k, v in env_vars.items():
+                  if v:
+                      existing.append(f"{k}={v}")
+              with open(fpath, "w") as f:
+                  f.write("\n".join(existing) + "\n")
+              os.chmod(fpath, 0o600)
+
+          cookies = {
+              "cookie-youtube.txt": os.environ.get("COOKIE_YOUTUBE_B64", ""),
+              "cookie-instagram.txt": os.environ.get("COOKIE_INSTAGRAM_B64", ""),
+              "cookie-tiktok.txt": os.environ.get("COOKIE_TIKTOK_B64", ""),
+          }
+          for cname, b64val in cookies.items():
+              if b64val.strip():
+                  cpath = os.path.join(ws, cname)
+                  with open(cpath, "wb") as f:
+                      f.write(base64.b64decode(b64val.strip()))
+                  os.chmod(cpath, 0o600)
+          PYEOF
+
+          sudo -u Neotenet python3 -m venv "$WS/.venv"
+          sudo -u Neotenet "$WS/.venv/bin/pip" install --prefer-binary -q --upgrade pip > /dev/null 2>&1
+          sudo -u Neotenet "$WS/.venv/bin/pip" install --prefer-binary -q -r "$WS/requirements.txt" redis cryptg > /dev/null 2>&1
+
+          sudo chown -R Neotenet:Neotenet "$WS"
+          sudo sed -i 's/\r$//' "$WS/run.sh" && sudo chmod +x "$WS/run.sh"
+          sudo -u Neotenet tmux new-session -d -s bot "bash -c 'source /home/Neotenet/.bashrc; cd /home/Neotenet/workspace; while true; do BRANCH=distributed GIT_BRANCH=distributed GIT_TERMINAL_PROMPT=0 /usr/local/bin/run-bot ./run.sh worker >> /home/Neotenet/workspace/run.log 2>&1; sleep 2; done'"
+
+          echo "Session 4 active."
+          TOTAL_SECONDS=21120
+          while [ $TOTAL_SECONDS -gt 0 ]; do
+            [ -f /tmp/skip_timer ] && sudo rm -f /tmp/skip_timer && break
+            echo "Session 4 remaining: $((TOTAL_SECONDS / 3600))h $(((TOTAL_SECONDS % 3600) / 60))m"
+            sleep 60
+            TOTAL_SECONDS=$((TOTAL_SECONDS - 60))
+          done
+
+      - name: Cleanup & Logout Tailscale
+        if: always()
+        run: |
+          sudo -u Neotenet tmux kill-session -t bot 2>/dev/null || true
+          sudo rm -rf /home/Neotenet/workspace /mnt/scratch/* 2>/dev/null || true
+          sudo tailscale logout > /dev/null 2>&1 || true
+
+  session-5:
+    needs: session-4
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Optimize Hardware, Network & User
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          sudo systemctl stop snapd snapd.socket apport fwupd ModemManager unattended-upgrades 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift /opt/hostedtoolcache/CodeQL || true
+          sudo docker system prune -af --volumes 2>/dev/null || true
+          sudo apt-get clean
+          sudo mkdir -p /mnt/scratch && sudo chmod 1777 /mnt/scratch
+
+          sudo modprobe zram || true
+          if [ -e /sys/block/zram0/disksize ]; then
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null || true
+            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null
+            sudo mkswap /dev/zram0 > /dev/null && sudo swapon -p 100 /dev/zram0
+          fi
+
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd tmux ethtool libjemalloc2 aria2 jq ffmpeg python3-venv > /dev/null
+          JEMALLOC_PATH=$(find /usr/lib -name 'libjemalloc.so.2' 2>/dev/null | head -n 1)
+
+          sudo tee /etc/sysctl.d/99-ultra-perf.conf > /dev/null << 'EOF'
+          net.core.default_qdisc = fq
+          net.ipv4.tcp_congestion_control = bbr
+          net.core.rmem_max = 67108864
+          net.core.wmem_max = 67108864
+          net.core.rmem_default = 1048576
+          net.core.wmem_default = 1048576
+          net.ipv4.tcp_rmem = 4096 131072 67108864
+          net.ipv4.tcp_wmem = 4096 131072 67108864
+          net.core.somaxconn = 65535
+          net.core.netdev_max_backlog = 65536
+          net.ipv4.tcp_max_syn_backlog = 32768
+          net.ipv4.ip_local_port_range = 1024 65535
+          net.ipv4.tcp_tw_reuse = 1
+          net.ipv4.tcp_fin_timeout = 10
+          net.ipv4.tcp_fastopen = 3
+          net.ipv4.tcp_mtu_probing = 1
+          net.ipv4.tcp_slow_start_after_idle = 0
+          vm.swappiness = 100
+          vm.page-cluster = 0
+          vm.vfs_cache_pressure = 50
+          fs.file-max = 2097152
+          fs.nr_open = 2097152
+          EOF
+          sudo sysctl --system > /dev/null
+
+          IFACE=$(ip route show default | awk '/default/ {print $5; exit}')
+          if [ -n "$IFACE" ]; then
+            sudo ethtool -G "$IFACE" rx 4096 tx 4096 2>/dev/null || true
+            sudo ethtool -K "$IFACE" gro on gso on tso on 2>/dev/null || true
+            sudo tc qdisc replace dev "$IFACE" root fq 2>/dev/null || true
+          fi
+
+          printf "* soft nofile 1048576\n* hard nofile 1048576\nroot soft nofile 1048576\nroot hard nofile 1048576\n" | sudo tee /etc/security/limits.d/99-nofile.conf > /dev/null
+          sudo mkdir -p /etc/systemd/resolved.conf.d
+          printf "[Resolve]\nDNS=1.1.1.1 8.8.8.8\nFallbackDNS=1.0.0.1 8.8.4.4\nCache=yes\n" | sudo tee /etc/systemd/resolved.conf.d/dns.conf > /dev/null
+          sudo systemctl restart systemd-resolved || true
+
+          sudo useradd -m -s /bin/bash Neotenet || true
+          sudo usermod -aG sudo Neotenet
+          echo "Neotenet ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/neotenet > /dev/null && sudo chmod 0440 /etc/sudoers.d/neotenet
+
+          sudo mkdir -p /home/Neotenet/workspace/ramdisk
+          sudo mount -t tmpfs -o size=6G,mode=1777 tmpfs /home/Neotenet/workspace/ramdisk
+          ln -sfn /mnt/scratch /home/Neotenet/workspace/scratch
+
+          sudo tee -a /home/Neotenet/.bashrc > /dev/null << EOF
+          [ -n "$JEMALLOC_PATH" ] && export LD_PRELOAD="$JEMALLOC_PATH"
+          export PYTHONUNBUFFERED=1
+          export PYTHONDONTWRITEBYTECODE=1
+          export PYTHONOPTIMIZE=1
+          export UV_THREADPOOL_SIZE=16
+          export BRANCH=distributed
+          export GIT_BRANCH=distributed
+          export GIT_TERMINAL_PROMPT=0
+          cd /home/Neotenet/workspace
+          EOF
+
+          sudo chown -R Neotenet:Neotenet /home/Neotenet/workspace /home/Neotenet/.bashrc /mnt/scratch
+          echo "PasswordAuthentication no" | sudo tee /etc/ssh/sshd_config.d/99-password-auth.conf > /dev/null
+          sudo systemctl restart ssh || sudo service ssh restart || true
+
+          sudo tee /usr/local/bin/run-bot > /dev/null << 'EOF'
+          #!/bin/bash
+          exec sudo nice -n -10 ionice -c 1 -n 0 sudo -u Neotenet -E "$@"
+          EOF
+          sudo chmod +x /usr/local/bin/run-bot
+
+          sudo tee /usr/local/bin/stop-all > /dev/null << EOF
+          #!/bin/bash
+          curl -s -X POST -H 'Authorization: token $GH_TOKEN' -H 'Accept: application/vnd.github.v3+json' 'https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/cancel' > /dev/null
+          sleep 3 && sudo pkill -9 -f sleep || true
+          EOF
+          sudo chmod +x /usr/local/bin/stop-all
+
+      - name: Connect Tailscale & Run Worker (5h 52m)
+        env:
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          SOURCE_REPO: ${{ secrets.SOURCE_REPO }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          CACHE_CHANNEL_ID: ${{ secrets.CACHE_CHANNEL_ID }}
+          COOKIE_YOUTUBE_B64: ${{ secrets.COOKIE_YOUTUBE_B64 }}
+          COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
+          COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh > /dev/null 2>&1
+          sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="pub-s5-${{ github.run_id }}" --accept-dns=false --ssh > /dev/null 2>&1
+          sleep 4
+
+          WS="/home/Neotenet/workspace"
+          sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${SOURCE_REPO}.git" /tmp/ss_clone > /dev/null 2>&1
+          sudo cp -a /tmp/ss_clone/. "$WS/"
+          sudo rm -rf /tmp/ss_clone
+          sudo mkdir -p "$WS/data"
+
+          sudo python3 - << 'PYEOF'
+          import os, base64
+
+          ws = "/home/Neotenet/workspace"
+          env_vars = {
+              "REDIS_URL": os.environ.get("REDIS_URL", ""),
+              "BOT_TOKEN": os.environ.get("BOT_TOKEN", ""),
+              "API_ID": os.environ.get("API_ID", ""),
+              "API_HASH": os.environ.get("API_HASH", ""),
+              "CACHE_CHANNEL_ID": os.environ.get("CACHE_CHANNEL_ID", ""),
+              "OFFLOAD_FEATURES": "direct,music",
+              "LOGIN_JITTER_MAX_SECONDS": "15",
+              "BRANCH": "distributed",
+              "GIT_BRANCH": "distributed",
+          }
+
+          for fname in ["data/worker.env", "data/config.env", ".env"]:
+              fpath = os.path.join(ws, fname)
+              existing = []
+              if os.path.exists(fpath):
+                  with open(fpath, "r") as f:
+                      existing = [l for l in f.read().splitlines() if not any(l.startswith(k + "=") for k in env_vars)]
+              for k, v in env_vars.items():
+                  if v:
+                      existing.append(f"{k}={v}")
+              with open(fpath, "w") as f:
+                  f.write("\n".join(existing) + "\n")
+              os.chmod(fpath, 0o600)
+
+          cookies = {
+              "cookie-youtube.txt": os.environ.get("COOKIE_YOUTUBE_B64", ""),
+              "cookie-instagram.txt": os.environ.get("COOKIE_INSTAGRAM_B64", ""),
+              "cookie-tiktok.txt": os.environ.get("COOKIE_TIKTOK_B64", ""),
+          }
+          for cname, b64val in cookies.items():
+              if b64val.strip():
+                  cpath = os.path.join(ws, cname)
+                  with open(cpath, "wb") as f:
+                      f.write(base64.b64decode(b64val.strip()))
+                  os.chmod(cpath, 0o600)
+          PYEOF
+
+          sudo -u Neotenet python3 -m venv "$WS/.venv"
+          sudo -u Neotenet "$WS/.venv/bin/pip" install --prefer-binary -q --upgrade pip > /dev/null 2>&1
+          sudo -u Neotenet "$WS/.venv/bin/pip" install --prefer-binary -q -r "$WS/requirements.txt" redis cryptg > /dev/null 2>&1
+
+          sudo chown -R Neotenet:Neotenet "$WS"
+          sudo sed -i 's/\r$//' "$WS/run.sh" && sudo chmod +x "$WS/run.sh"
+          sudo -u Neotenet tmux new-session -d -s bot "bash -c 'source /home/Neotenet/.bashrc; cd /home/Neotenet/workspace; while true; do BRANCH=distributed GIT_BRANCH=distributed GIT_TERMINAL_PROMPT=0 /usr/local/bin/run-bot ./run.sh worker >> /home/Neotenet/workspace/run.log 2>&1; sleep 2; done'"
+
+          echo "Session 5 active."
+          TOTAL_SECONDS=21120
+          while [ $TOTAL_SECONDS -gt 0 ]; do
+            [ -f /tmp/skip_timer ] && sudo rm -f /tmp/skip_timer && break
+            echo "Session 5 remaining: $((TOTAL_SECONDS / 3600))h $(((TOTAL_SECONDS % 3600) / 60))m"
+            sleep 60
+            TOTAL_SECONDS=$((TOTAL_SECONDS - 60))
+          done
+
+      - name: Cleanup & Logout Tailscale
+        if: always()
+        run: |
+          sudo -u Neotenet tmux kill-session -t bot 2>/dev/null || true
+          sudo rm -rf /home/Neotenet/workspace /mnt/scratch/* 2>/dev/null || true
+          sudo tailscale logout > /dev/null 2>&1 || true
+
+  session-6:
+    needs: session-5
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Optimize Hardware, Network & User
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          sudo systemctl stop snapd snapd.socket apport fwupd ModemManager unattended-upgrades 2>/dev/null || true
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift /opt/hostedtoolcache/CodeQL || true
+          sudo docker system prune -af --volumes 2>/dev/null || true
+          sudo apt-get clean
+          sudo mkdir -p /mnt/scratch && sudo chmod 1777 /mnt/scratch
+
+          sudo modprobe zram || true
+          if [ -e /sys/block/zram0/disksize ]; then
+            echo zstd | sudo tee /sys/block/zram0/comp_algorithm > /dev/null || true
+            echo 10G | sudo tee /sys/block/zram0/disksize > /dev/null
+            sudo mkswap /dev/zram0 > /dev/null && sudo swapon -p 100 /dev/zram0
+          fi
+
+          sudo apt-get update -qq && sudo apt-get install -y -qq zstd tmux ethtool libjemalloc2 aria2 jq ffmpeg python3-venv > /dev/null
+          JEMALLOC_PATH=$(find /usr/lib -name 'libjemalloc.so.2' 2>/dev/null | head -n 1)
+
+          sudo tee /etc/sysctl.d/99-ultra-perf.conf > /dev/null << 'EOF'
+          net.core.default_qdisc = fq
+          net.ipv4.tcp_congestion_control = bbr
+          net.core.rmem_max = 67108864
+          net.core.wmem_max = 67108864
+          net.core.rmem_default = 1048576
+          net.core.wmem_default = 1048576
+          net.ipv4.tcp_rmem = 4096 131072 67108864
+          net.ipv4.tcp_wmem = 4096 131072 67108864
+          net.core.somaxconn = 65535
+          net.core.netdev_max_backlog = 65536
+          net.ipv4.tcp_max_syn_backlog = 32768
+          net.ipv4.ip_local_port_range = 1024 65535
+          net.ipv4.tcp_tw_reuse = 1
+          net.ipv4.tcp_fin_timeout = 10
+          net.ipv4.tcp_fastopen = 3
+          net.ipv4.tcp_mtu_probing = 1
+          net.ipv4.tcp_slow_start_after_idle = 0
+          vm.swappiness = 100
+          vm.page-cluster = 0
+          vm.vfs_cache_pressure = 50
+          fs.file-max = 2097152
+          fs.nr_open = 2097152
+          EOF
+          sudo sysctl --system > /dev/null
+
+          IFACE=$(ip route show default | awk '/default/ {print $5; exit}')
+          if [ -n "$IFACE" ]; then
+            sudo ethtool -G "$IFACE" rx 4096 tx 4096 2>/dev/null || true
+            sudo ethtool -K "$IFACE" gro on gso on tso on 2>/dev/null || true
+            sudo tc qdisc replace dev "$IFACE" root fq 2>/dev/null || true
+          fi
+
+          printf "* soft nofile 1048576\n* hard nofile 1048576\nroot soft nofile 1048576\nroot hard nofile 1048576\n" | sudo tee /etc/security/limits.d/99-nofile.conf > /dev/null
+          sudo mkdir -p /etc/systemd/resolved.conf.d
+          printf "[Resolve]\nDNS=1.1.1.1 8.8.8.8\nFallbackDNS=1.0.0.1 8.8.4.4\nCache=yes\n" | sudo tee /etc/systemd/resolved.conf.d/dns.conf > /dev/null
+          sudo systemctl restart systemd-resolved || true
+
+          sudo useradd -m -s /bin/bash Neotenet || true
+          sudo usermod -aG sudo Neotenet
+          echo "Neotenet ALL=(ALL) NOPASSWD:ALL" | sudo tee /etc/sudoers.d/neotenet > /dev/null && sudo chmod 0440 /etc/sudoers.d/neotenet
+
+          sudo mkdir -p /home/Neotenet/workspace/ramdisk
+          sudo mount -t tmpfs -o size=6G,mode=1777 tmpfs /home/Neotenet/workspace/ramdisk
+          ln -sfn /mnt/scratch /home/Neotenet/workspace/scratch
+
+          sudo tee -a /home/Neotenet/.bashrc > /dev/null << EOF
+          [ -n "$JEMALLOC_PATH" ] && export LD_PRELOAD="$JEMALLOC_PATH"
+          export PYTHONUNBUFFERED=1
+          export PYTHONDONTWRITEBYTECODE=1
+          export PYTHONOPTIMIZE=1
+          export UV_THREADPOOL_SIZE=16
+          export BRANCH=distributed
+          export GIT_BRANCH=distributed
+          export GIT_TERMINAL_PROMPT=0
+          cd /home/Neotenet/workspace
+          EOF
+
+          sudo chown -R Neotenet:Neotenet /home/Neotenet/workspace /home/Neotenet/.bashrc /mnt/scratch
+          echo "PasswordAuthentication no" | sudo tee /etc/ssh/sshd_config.d/99-password-auth.conf > /dev/null
+          sudo systemctl restart ssh || sudo service ssh restart || true
+
+          sudo tee /usr/local/bin/run-bot > /dev/null << 'EOF'
+          #!/bin/bash
+          exec sudo nice -n -10 ionice -c 1 -n 0 sudo -u Neotenet -E "$@"
+          EOF
+          sudo chmod +x /usr/local/bin/run-bot
+
+          sudo tee /usr/local/bin/stop-all > /dev/null << EOF
+          #!/bin/bash
+          curl -s -X POST -H 'Authorization: token $GH_TOKEN' -H 'Accept: application/vnd.github.v3+json' 'https://api.github.com/repos/$REPO/actions/runs/$RUN_ID/cancel' > /dev/null
+          sleep 3 && sudo pkill -9 -f sleep || true
+          EOF
+          sudo chmod +x /usr/local/bin/stop-all
+
+      - name: Connect Tailscale & Run Worker (5h 52m)
+        env:
+          TAILSCALE_AUTHKEY: ${{ secrets.TAILSCALE_AUTHKEY }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+          SOURCE_REPO: ${{ secrets.SOURCE_REPO }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          API_ID: ${{ secrets.API_ID }}
+          API_HASH: ${{ secrets.API_HASH }}
+          CACHE_CHANNEL_ID: ${{ secrets.CACHE_CHANNEL_ID }}
+          COOKIE_YOUTUBE_B64: ${{ secrets.COOKIE_YOUTUBE_B64 }}
+          COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
+          COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
+        run: |
+          curl -fsSL https://tailscale.com/install.sh | sh > /dev/null 2>&1
+          sudo tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="pub-s6-${{ github.run_id }}" --accept-dns=false --ssh > /dev/null 2>&1
+          sleep 4
+
+          WS="/home/Neotenet/workspace"
+          sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${SOURCE_REPO}.git" /tmp/ss_clone > /dev/null 2>&1
+          sudo cp -a /tmp/ss_clone/. "$WS/"
+          sudo rm -rf /tmp/ss_clone
+          sudo mkdir -p "$WS/data"
+
+          sudo python3 - << 'PYEOF'
+          import os, base64
+
+          ws = "/home/Neotenet/workspace"
+          env_vars = {
+              "REDIS_URL": os.environ.get("REDIS_URL", ""),
+              "BOT_TOKEN": os.environ.get("BOT_TOKEN", ""),
+              "API_ID": os.environ.get("API_ID", ""),
+              "API_HASH": os.environ.get("API_HASH", ""),
+              "CACHE_CHANNEL_ID": os.environ.get("CACHE_CHANNEL_ID", ""),
+              "OFFLOAD_FEATURES": "direct,music",
+              "LOGIN_JITTER_MAX_SECONDS": "15",
+              "BRANCH": "distributed",
+              "GIT_BRANCH": "distributed",
+          }
+
+          for fname in ["data/worker.env", "data/config.env", ".env"]:
+              fpath = os.path.join(ws, fname)
+              existing = []
+              if os.path.exists(fpath):
+                  with open(fpath, "r") as f:
+                      existing = [l for l in f.read().splitlines() if not any(l.startswith(k + "=") for k in env_vars)]
+              for k, v in env_vars.items():
+                  if v:
+                      existing.append(f"{k}={v}")
+              with open(fpath, "w") as f:
+                  f.write("\n".join(existing) + "\n")
+              os.chmod(fpath, 0o600)
+
+          cookies = {
+              "cookie-youtube.txt": os.environ.get("COOKIE_YOUTUBE_B64", ""),
+              "cookie-instagram.txt": os.environ.get("COOKIE_INSTAGRAM_B64", ""),
+              "cookie-tiktok.txt": os.environ.get("COOKIE_TIKTOK_B64", ""),
+          }
+          for cname, b64val in cookies.items():
+              if b64val.strip():
+                  cpath = os.path.join(ws, cname)
+                  with open(cpath, "wb") as f:
+                      f.write(base64.b64decode(b64val.strip()))
+                  os.chmod(cpath, 0o600)
+          PYEOF
+
+          sudo -u Neotenet python3 -m venv "$WS/.venv"
+          sudo -u Neotenet "$WS/.venv/bin/pip" install --prefer-binary -q --upgrade pip > /dev/null 2>&1
+          sudo -u Neotenet "$WS/.venv/bin/pip" install --prefer-binary -q -r "$WS/requirements.txt" redis cryptg > /dev/null 2>&1
+
+          sudo chown -R Neotenet:Neotenet "$WS"
+          sudo sed -i 's/\r$//' "$WS/run.sh" && sudo chmod +x "$WS/run.sh"
+          sudo -u Neotenet tmux new-session -d -s bot "bash -c 'source /home/Neotenet/.bashrc; cd /home/Neotenet/workspace; while true; do BRANCH=distributed GIT_BRANCH=distributed GIT_TERMINAL_PROMPT=0 /usr/local/bin/run-bot ./run.sh worker >> /home/Neotenet/workspace/run.log 2>&1; sleep 2; done'"
+
+          echo "Session 6 active."
+          TOTAL_SECONDS=21120
+          while [ $TOTAL_SECONDS -gt 0 ]; do
+            [ -f /tmp/skip_timer ] && sudo rm -f /tmp/skip_timer && break
+            echo "Session 6 remaining: $((TOTAL_SECONDS / 3600))h $(((TOTAL_SECONDS % 3600) / 60))m"
+            sleep 60
+            TOTAL_SECONDS=$((TOTAL_SECONDS - 60))
+          done
+
+      - name: Cleanup & Logout Tailscale
+        if: always()
+        run: |
+          sudo -u Neotenet tmux kill-session -t bot 2>/dev/null || true
+          sudo rm -rf /home/Neotenet/workspace /mnt/scratch/* 2>/dev/null || true
+          sudo tailscale logout > /dev/null 2>&1 || true
