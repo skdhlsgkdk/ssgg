@@ -22,6 +22,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
         run: |
+          cd /tmp
           sudo systemctl stop snapd snapd.socket apport fwupd ModemManager unattended-upgrades 2>/dev/null || true
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift /opt/hostedtoolcache/CodeQL || true
           sudo docker system prune -af --volumes 2>/dev/null || true
@@ -129,6 +130,7 @@ jobs:
           COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
           COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
         run: |
+          cd /tmp
           for req_var in TAILSCALE_AUTHKEY GH_PAT SOURCE_REPO REDIS_URL BOT_TOKEN API_ID API_HASH; do
             if [ -z "${!req_var}" ]; then
               echo "❌ Error: Secret '$req_var' is empty or not set in Repository Secrets!"
@@ -143,8 +145,9 @@ jobs:
           sleep 4
 
           WS="/home/Neotenet/workspace"
+          sudo rm -rf /tmp/ss_clone
           if ! CLONE_ERR=$(sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${CLEAN_REPO}.git" /tmp/ss_clone 2>&1); then
-            echo "❌ Git clone failed for '${CLEAN_REPO}' (branch: distributed):"
+            echo "❌ Git clone failed (branch: distributed):"
             echo "$CLONE_ERR" | sed "s/${GH_PAT}/***/g"
             exit 1
           fi
@@ -214,6 +217,7 @@ jobs:
       - name: Cleanup & Logout Tailscale
         if: always()
         run: |
+          cd /tmp
           sudo -u Neotenet tmux kill-session -t bot 2>/dev/null || true
           sudo rm -rf /home/Neotenet/workspace /mnt/scratch/* 2>/dev/null || true
           sudo tailscale logout > /dev/null 2>&1 || true
@@ -230,6 +234,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
         run: |
+          cd /tmp
           sudo systemctl stop snapd snapd.socket apport fwupd ModemManager unattended-upgrades 2>/dev/null || true
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift /opt/hostedtoolcache/CodeQL || true
           sudo docker system prune -af --volumes 2>/dev/null || true
@@ -337,6 +342,7 @@ jobs:
           COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
           COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
         run: |
+          cd /tmp
           for req_var in TAILSCALE_AUTHKEY GH_PAT SOURCE_REPO REDIS_URL BOT_TOKEN API_ID API_HASH; do
             if [ -z "${!req_var}" ]; then
               echo "❌ Error: Secret '$req_var' is empty or not set in Repository Secrets!"
@@ -351,8 +357,9 @@ jobs:
           sleep 4
 
           WS="/home/Neotenet/workspace"
+          sudo rm -rf /tmp/ss_clone
           if ! CLONE_ERR=$(sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${CLEAN_REPO}.git" /tmp/ss_clone 2>&1); then
-            echo "❌ Git clone failed for '${CLEAN_REPO}' (branch: distributed):"
+            echo "❌ Git clone failed (branch: distributed):"
             echo "$CLONE_ERR" | sed "s/${GH_PAT}/***/g"
             exit 1
           fi
@@ -422,6 +429,7 @@ jobs:
       - name: Cleanup & Logout Tailscale
         if: always()
         run: |
+          cd /tmp
           sudo -u Neotenet tmux kill-session -t bot 2>/dev/null || true
           sudo rm -rf /home/Neotenet/workspace /mnt/scratch/* 2>/dev/null || true
           sudo tailscale logout > /dev/null 2>&1 || true
@@ -438,6 +446,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
         run: |
+          cd /tmp
           sudo systemctl stop snapd snapd.socket apport fwupd ModemManager unattended-upgrades 2>/dev/null || true
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift /opt/hostedtoolcache/CodeQL || true
           sudo docker system prune -af --volumes 2>/dev/null || true
@@ -545,6 +554,7 @@ jobs:
           COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
           COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
         run: |
+          cd /tmp
           for req_var in TAILSCALE_AUTHKEY GH_PAT SOURCE_REPO REDIS_URL BOT_TOKEN API_ID API_HASH; do
             if [ -z "${!req_var}" ]; then
               echo "❌ Error: Secret '$req_var' is empty or not set in Repository Secrets!"
@@ -559,8 +569,9 @@ jobs:
           sleep 4
 
           WS="/home/Neotenet/workspace"
+          sudo rm -rf /tmp/ss_clone
           if ! CLONE_ERR=$(sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${CLEAN_REPO}.git" /tmp/ss_clone 2>&1); then
-            echo "❌ Git clone failed for '${CLEAN_REPO}' (branch: distributed):"
+            echo "❌ Git clone failed (branch: distributed):"
             echo "$CLONE_ERR" | sed "s/${GH_PAT}/***/g"
             exit 1
           fi
@@ -630,6 +641,7 @@ jobs:
       - name: Cleanup & Logout Tailscale
         if: always()
         run: |
+          cd /tmp
           sudo -u Neotenet tmux kill-session -t bot 2>/dev/null || true
           sudo rm -rf /home/Neotenet/workspace /mnt/scratch/* 2>/dev/null || true
           sudo tailscale logout > /dev/null 2>&1 || true
@@ -646,6 +658,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
         run: |
+          cd /tmp
           sudo systemctl stop snapd snapd.socket apport fwupd ModemManager unattended-upgrades 2>/dev/null || true
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift /opt/hostedtoolcache/CodeQL || true
           sudo docker system prune -af --volumes 2>/dev/null || true
@@ -753,6 +766,7 @@ jobs:
           COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
           COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
         run: |
+          cd /tmp
           for req_var in TAILSCALE_AUTHKEY GH_PAT SOURCE_REPO REDIS_URL BOT_TOKEN API_ID API_HASH; do
             if [ -z "${!req_var}" ]; then
               echo "❌ Error: Secret '$req_var' is empty or not set in Repository Secrets!"
@@ -767,8 +781,9 @@ jobs:
           sleep 4
 
           WS="/home/Neotenet/workspace"
+          sudo rm -rf /tmp/ss_clone
           if ! CLONE_ERR=$(sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${CLEAN_REPO}.git" /tmp/ss_clone 2>&1); then
-            echo "❌ Git clone failed for '${CLEAN_REPO}' (branch: distributed):"
+            echo "❌ Git clone failed (branch: distributed):"
             echo "$CLONE_ERR" | sed "s/${GH_PAT}/***/g"
             exit 1
           fi
@@ -838,6 +853,7 @@ jobs:
       - name: Cleanup & Logout Tailscale
         if: always()
         run: |
+          cd /tmp
           sudo -u Neotenet tmux kill-session -t bot 2>/dev/null || true
           sudo rm -rf /home/Neotenet/workspace /mnt/scratch/* 2>/dev/null || true
           sudo tailscale logout > /dev/null 2>&1 || true
@@ -854,6 +870,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
         run: |
+          cd /tmp
           sudo systemctl stop snapd snapd.socket apport fwupd ModemManager unattended-upgrades 2>/dev/null || true
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift /opt/hostedtoolcache/CodeQL || true
           sudo docker system prune -af --volumes 2>/dev/null || true
@@ -961,6 +978,7 @@ jobs:
           COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
           COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
         run: |
+          cd /tmp
           for req_var in TAILSCALE_AUTHKEY GH_PAT SOURCE_REPO REDIS_URL BOT_TOKEN API_ID API_HASH; do
             if [ -z "${!req_var}" ]; then
               echo "❌ Error: Secret '$req_var' is empty or not set in Repository Secrets!"
@@ -975,8 +993,9 @@ jobs:
           sleep 4
 
           WS="/home/Neotenet/workspace"
+          sudo rm -rf /tmp/ss_clone
           if ! CLONE_ERR=$(sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${CLEAN_REPO}.git" /tmp/ss_clone 2>&1); then
-            echo "❌ Git clone failed for '${CLEAN_REPO}' (branch: distributed):"
+            echo "❌ Git clone failed (branch: distributed):"
             echo "$CLONE_ERR" | sed "s/${GH_PAT}/***/g"
             exit 1
           fi
@@ -1046,6 +1065,7 @@ jobs:
       - name: Cleanup & Logout Tailscale
         if: always()
         run: |
+          cd /tmp
           sudo -u Neotenet tmux kill-session -t bot 2>/dev/null || true
           sudo rm -rf /home/Neotenet/workspace /mnt/scratch/* 2>/dev/null || true
           sudo tailscale logout > /dev/null 2>&1 || true
@@ -1062,6 +1082,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           REPO: ${{ github.repository }}
         run: |
+          cd /tmp
           sudo systemctl stop snapd snapd.socket apport fwupd ModemManager unattended-upgrades 2>/dev/null || true
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/share/swift /opt/hostedtoolcache/CodeQL || true
           sudo docker system prune -af --volumes 2>/dev/null || true
@@ -1169,6 +1190,7 @@ jobs:
           COOKIE_INSTAGRAM_B64: ${{ secrets.COOKIE_INSTAGRAM_B64 }}
           COOKIE_TIKTOK_B64: ${{ secrets.COOKIE_TIKTOK_B64 }}
         run: |
+          cd /tmp
           for req_var in TAILSCALE_AUTHKEY GH_PAT SOURCE_REPO REDIS_URL BOT_TOKEN API_ID API_HASH; do
             if [ -z "${!req_var}" ]; then
               echo "❌ Error: Secret '$req_var' is empty or not set in Repository Secrets!"
@@ -1183,8 +1205,9 @@ jobs:
           sleep 4
 
           WS="/home/Neotenet/workspace"
+          sudo rm -rf /tmp/ss_clone
           if ! CLONE_ERR=$(sudo -u Neotenet git clone -q -b distributed "https://x-access-token:${GH_PAT}@github.com/${CLEAN_REPO}.git" /tmp/ss_clone 2>&1); then
-            echo "❌ Git clone failed for '${CLEAN_REPO}' (branch: distributed):"
+            echo "❌ Git clone failed (branch: distributed):"
             echo "$CLONE_ERR" | sed "s/${GH_PAT}/***/g"
             exit 1
           fi
@@ -1254,6 +1277,7 @@ jobs:
       - name: Cleanup & Logout Tailscale
         if: always()
         run: |
+          cd /tmp
           sudo -u Neotenet tmux kill-session -t bot 2>/dev/null || true
           sudo rm -rf /home/Neotenet/workspace /mnt/scratch/* 2>/dev/null || true
           sudo tailscale logout > /dev/null 2>&1 || true
